@@ -78,6 +78,9 @@ class AudioFormat:
         return "%dHz/%dch/%dbit" % (self.sample_rate, self.channels, self.bit_depth)
 
 
+SILENCE_FORMAT = AudioFormat(48000, 2, 16)  # display only: what Kodi plays for Now Playing
+
+
 def apply_gain(pcm, width, gain):
     """Scale 16-bit (or 24/32) little-endian PCM by ``gain`` (0..1)."""
     if gain >= 0.999:
@@ -535,6 +538,27 @@ class _Handler(BaseHTTPRequestHandler):
         except ValueError:
             return None
 
+    def _is_silence(self):
+        return self.path.startswith("/stream/silence-")
+
+    def _serve_silence(self):
+        """Display only: endless silence at real-time speed, so Kodi shows Now Playing."""
+        fmt = SILENCE_FORMAT
+        self._headers()
+        log.debug("http silence reader %s", self.client_address)
+        tick = 0.1
+        chunk = bytes(fmt.bytes_for_us(int(tick * 1_000_000)))
+        try:
+            self.wfile.write(fmt.wav_header())
+            self.wfile.write(bytes(fmt.bytes_for_us(1_000_000)))  # keep Kodi a second ahead
+            due = time.monotonic()
+            while not self.server.stopping:
+                self.wfile.write(chunk)
+                due += tick
+                time.sleep(max(0.0, due - time.monotonic()))
+        except (BrokenPipeError, ConnectionResetError, socket.timeout, OSError):
+            log.debug("http silence reader went away")
+
     def _headers(self):
         self.send_response(200)
         self.send_header("Content-Type", "audio/wav")
@@ -543,6 +567,9 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_HEAD(self):  # noqa: N802
+        if self._is_silence():
+            self._headers()
+            return
         if self.server.pipeline.fmt is None:
             self.send_error(404)
             return
@@ -559,6 +586,9 @@ class _Handler(BaseHTTPRequestHandler):
                 self.send_error(404)
             except OSError:
                 pass
+            return
+        if self._is_silence():
+            self._serve_silence()
             return
         pipeline = self.server.pipeline
         generation = self._parse_generation()
@@ -602,6 +632,9 @@ class WavStreamServer:
 
     def url(self, generation):
         return "http://127.0.0.1:%d/stream/%d.wav" % (self.port, generation)
+
+    def silence_url(self, n):
+        return "http://127.0.0.1:%d/stream/silence-%d.wav" % (self.port, n)
 
     def control_url(self, action, generation):
         return "http://127.0.0.1:%d/ctl/%s/%d.wav" % (self.port, action, generation)

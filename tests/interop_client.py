@@ -58,6 +58,8 @@ def main():
     parser.add_argument("--seconds", type=float, default=10)
     parser.add_argument("--print-token", action="store_true", help="print the pairing token and exit")
     parser.add_argument("--log-messages", action="store_true", help="print every JSON message from the server")
+    parser.add_argument("--display", action="store_true", help="connect as a display (metadata + controller, no audio)")
+    parser.add_argument("--name", default="Kodi Interop")
     args = parser.parse_args()
     logging.basicConfig(stream=sys.stdout, level=logging.INFO, format="CLIENT_LOG %(name)s %(levelname)s %(message)s")
 
@@ -77,7 +79,8 @@ def main():
 
     pipeline.push = counting_push
     recorder = Recorder()
-    client = SendspinClient(args.url, "kodi-test", "Kodi Interop", pipeline, recorder, identity=ident, mode=args.mode)
+    client = SendspinClient(args.url, "kodi-test", args.name, pipeline, recorder, identity=ident, mode=args.mode,
+                            display_only=args.display)
     if args.log_messages:
         on_text = client._on_text  # noqa: SLF001
 

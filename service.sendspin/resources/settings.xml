@@ -35,6 +35,11 @@
                     <default>true</default>
                     <control type="toggle"/>
                 </setting>
+                <setting id="display_only" type="boolean" label="30015" help="30115">
+                    <level>0</level>
+                    <default>false</default>
+                    <control type="toggle"/>
+                </setting>
                 <setting id="notifications" type="boolean" label="30005" help="30105">
                     <level>0</level>
                     <default>true</default>

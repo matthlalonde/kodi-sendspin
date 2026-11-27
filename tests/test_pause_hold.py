@@ -1,4 +1,4 @@
-"""Music Assistant pausing keeps Kodi paused on Now Playing; a stop or cleared queue closes it.
+"""Pausing keeps Kodi paused on Now Playing, a cleared queue closes it; display-only mode.
 
     python3 -m unittest tests.test_pause_hold -v
 """
@@ -6,6 +6,7 @@
 import os
 import sys
 import threading
+import types
 import unittest
 
 HERE = os.path.dirname(__file__)
@@ -23,15 +24,17 @@ QUEUE_END = dict(TRACK, progress={"track_progress": 0, "track_duration": 201000,
 class _Player:
     def __init__(self):
         self.pauses = 0
+        self.paused = False
 
     def pause(self):
         self.pauses += 1
+        self.paused = not self.paused
 
 
-class PauseHoldTest(unittest.TestCase):
+class _BridgeTest(unittest.TestCase):
     def setUp(self):
         real = kodi_bridge.xbmc.getCondVisibility
-        kodi_bridge.xbmc.getCondVisibility = lambda condition: False
+        kodi_bridge.xbmc.getCondVisibility = lambda condition: self.b.player.paused
         self.addCleanup(setattr, kodi_bridge.xbmc, "getCondVisibility", real)
         b = kodi_bridge.Bridge.__new__(kodi_bridge.Bridge)
         b._lock = threading.Lock()
@@ -45,8 +48,13 @@ class PauseHoldTest(unittest.TestCase):
         b._stop_kodi_player = lambda: b.stopped.append(True)
         b.user_action = b.sent.append
         b._holding = b._own_toggle = b._expect_stop = b._output_running = False
+        b.display_only = b._display_playing = False
+        b._display_n = 0
         b._current_url, b._last_play_call = "http://127.0.0.1/stream/1.wav", -100.0
         self.b = b
+
+
+class PauseHoldTest(_BridgeTest):
 
     def test_pause_holds_kodi_paused(self):
         self.b.on_metadata(PAUSED)
@@ -85,6 +93,49 @@ class PauseHoldTest(unittest.TestCase):
         self.b._output_running = True
         self.b.on_kodi_stopped()
         self.assertEqual(self.b.sent, ["stop"])
+
+
+
+class DisplayOnlyTest(_BridgeTest):
+    """The group's state, not an audio stream, drives Kodi."""
+
+    def setUp(self):
+        super().setUp()
+        b = self.b
+        b.display_only = True
+        b.PAUSE_SETTLE_S = 0.0
+        b.started = []
+        b._start_kodi = lambda url, n: b.started.append(url)
+        b.http = types.SimpleNamespace(silence_url=lambda n: "silence-%d" % n,
+                                       broadcaster=types.SimpleNamespace(wait_readers_closed=lambda t: True))
+        b.is_our_item = lambda: bool(b.started) and not b.stopped
+        b.other_media_playing = lambda: False
+
+    def test_group_playing_shows_now_playing(self):
+        self.b.on_group({"playback_state": "playing"})
+        self.b.on_group({"playback_state": "playing"})  # repeated update: no second start
+        self.assertEqual(self.b.started, ["silence-1"])
+
+    def test_pause_then_resume_unpauses_kodi(self):
+        self.b.on_group({"playback_state": "playing"})
+        self.b.metadata = PAUSED
+        self.b.on_group({"playback_state": "stopped"})
+        self.assertTrue(self.b._holding)
+        self.assertEqual(self.b.player.pauses, 1)
+        self.b.on_group({"playback_state": "playing"})
+        self.assertEqual(self.b.player.pauses, 2)  # unpaused, not restarted
+        self.assertEqual(self.b.started, ["silence-1"])
+
+    def test_queue_end_closes_now_playing(self):
+        self.b.on_group({"playback_state": "playing"})
+        self.b.metadata = QUEUE_END
+        self.b.on_group({"playback_state": "stopped"})
+        self.assertEqual(self.b.stopped, [True])
+
+    def test_speaker_mode_ignores_group_state(self):
+        self.b.display_only = False
+        self.b.on_group({"playback_state": "playing"})
+        self.assertEqual(self.b.started, [])
 
 
 if __name__ == "__main__":

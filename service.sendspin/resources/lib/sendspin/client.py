@@ -109,8 +109,9 @@ def _dumps(msg):
 class SendspinClient:
     def __init__(self, url, client_id, name, pipeline, listener=None, version="0.1.0",
                  product="Kodi", buffer_capacity=2_000_000, formats=None, identity=None,
-                 mode=None, unpaired_access=True):
+                 mode=None, unpaired_access=True, display_only=False):
         self.url = url
+        self.display_only = bool(display_only)  # metadata + controller only: never plays audio
         self.client_id = client_id  # legacy wire only; the secure wire uses identity.client_id
         self.name = name
         self.pipeline = pipeline
@@ -258,6 +259,9 @@ class SendspinClient:
             },
             "player@v1_support": player,
         }
+        if self.display_only:
+            payload["supported_roles"] = ["metadata@v1", "controller@v1"]
+            del payload["player@v1_support"]
         if self._legacy_wire:
             payload["client_id"] = self.client_id
             payload["version"] = PROTOCOL_VERSION
@@ -268,6 +272,9 @@ class SendspinClient:
         return {"type": "client/hello", "payload": payload}
 
     def send_state(self):
+        if self.display_only:
+            self._send({"type": "client/state", "payload": {"available": bool(self.available)}})
+            return
         p = self.pipeline
         player = {
             "volume": int(p.volume),

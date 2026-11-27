@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Display only (no sound): Kodi shows a Music Assistant group's Now Playing without playing audio. In MA, unhide the player and add it to a speaker's group
 - Pausing in Music Assistant keeps Kodi paused on Now Playing; it closes when the queue ends or is cleared (setting: Stay on Now Playing when paused). Kodi also pauses at once instead of playing out its ~3 s buffer
 - Kodi's stream now starts with the audio due when Kodi will actually play it (silence until the first audio), so Kodi's start no longer depends on when it opens the stream
 - Automatic sync remembers Kodi's startup delay (averaged over streams, per lead setting) and applies it at the next stream start: on a Raspberry Pi the start is now within about ±110 ms instead of up to 650 ms off, and auto-sync fixes the rest about 10 s in

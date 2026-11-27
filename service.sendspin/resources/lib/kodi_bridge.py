@@ -177,6 +177,9 @@ class Bridge(Listener):
         self._last_skip_path = None
         self._last_skip_at = 0.0
         self._last_play_call = 0.0
+        self.display_only = False  # set at start(): show the group's Now Playing, play no audio
+        self._display_playing = False  # display only: our group is playing
+        self._display_n = 0  # display only: silence stream number, like a generation
         self._holding = False  # Kodi is paused on our track because Music Assistant paused
         self._own_toggle = False  # the next pause/resume event is ours, not the user's
         self._refusals = 0  # in a row, reset on connect
@@ -196,13 +199,16 @@ class Bridge(Listener):
         self.url_prefix = "http://127.0.0.1:%d/stream/" % self.http.port
         ident = identity()
         mode = CONNECTION_MODES.get(_setting_int("connection", 0), MODE_AUTO)
+        self.display_only = _setting_bool("display_only", False)
         self.client = SendspinClient(
             server_url, client_id(), device_name(), self.pipeline, self,
             version=__version__, product="Kodi %s" % xbmc.getInfoLabel("System.BuildVersion").split(" ")[0],
             identity=ident, mode=mode, unpaired_access=_setting_bool("unpaired_access", True),
+            display_only=self.display_only,
         )
-        log.info("starting: name=%r id=%s legacy id=%s mode=%s url=%s http=%s", self.client.name,
-                 ident.client_id, self.client.client_id, mode, server_url, self.url_prefix)
+        log.info("starting: name=%r id=%s legacy id=%s mode=%s%s url=%s http=%s", self.client.name,
+                 ident.client_id, self.client.client_id, mode, " display only" if self.display_only else "",
+                 server_url, self.url_prefix)
         self.client.start()
 
     def stop(self):
@@ -291,6 +297,9 @@ class Bridge(Listener):
         if _setting_bool("yield_to_video", True) and self.other_media_playing():
             log.info("other media started while waiting - not taking over playback")
             return
+        self._start_kodi(url, generation)
+
+    def _start_kodi(self, url, generation):
         with self._lock:
             # Playing over our paused track unpauses Kodi: that resume is ours, not the user's.
             self._own_toggle = self._holding and xbmc.getCondVisibility("Player.Paused")
@@ -355,7 +364,7 @@ class Bridge(Listener):
         self._post(notify, L(30208) % server_name)
 
     def on_disconnected(self):
-        self._holding = False
+        self._holding = self._display_playing = False
         self._post(self._stop_kodi_player)
 
     def on_stream_start(self, fmt, generation, continuous=False):
@@ -365,6 +374,40 @@ class Bridge(Listener):
         else:
             self._apply_learned_trim()
             self._post(self._play_generation, generation)
+
+    def _source_active(self):
+        """Music Assistant is playing to us: our audio stream, or (display only) our group."""
+        return self.pipeline.active or self._display_playing
+
+    def on_group(self, payload):
+        """Display only: the group's playback state starts and ends Now Playing."""
+        if not self.display_only:
+            return
+        playing = payload.get("playback_state") == "playing"
+        was, self._display_playing = self._display_playing, playing
+        if playing and not was:
+            self._post(self._play_display)
+        elif was and not playing:
+            self.on_stream_end()
+
+    def _play_display(self):
+        """Show the group's track on Now Playing over a silent local stream."""
+        if not self._display_playing:
+            return
+        if self.is_our_item():
+            if self._holding:  # resumed: unpause Kodi rather than restarting the stream
+                self._holding = False
+                if xbmc.getCondVisibility("Player.Paused"):
+                    with self._lock:
+                        self._own_toggle = True
+                    self.player.pause()
+            self._refresh_infotag()
+            return
+        if _setting_bool("yield_to_video", True) and self.other_media_playing():
+            log.info("Kodi is busy with other media - not showing Now Playing")
+            return
+        self._display_n += 1
+        self._start_kodi(self.http.silence_url(self._display_n), self._display_n)
 
     def on_stream_clear(self, generation):
         pass  # same Kodi stream continues; queued audio was dropped by the pipeline
@@ -383,7 +426,7 @@ class Bridge(Listener):
     def on_stream_end(self):
         def _end():
             time.sleep(self.PAUSE_SETTLE_S)
-            if self.pipeline.active:
+            if self._source_active():
                 return  # a new stream already started
             if self._hold_paused():
                 return
@@ -394,7 +437,7 @@ class Bridge(Listener):
                 self._expect_stop = True
             if self.http.broadcaster.wait_readers_closed(5.0):
                 time.sleep(0.5)
-            if self.pipeline.active:
+            if self._source_active():
                 return
             self._stop_kodi_player()
         self._post(_end)
@@ -415,7 +458,7 @@ class Bridge(Listener):
 
     def _release_hold(self):
         """The paused track is gone (stopped, queue cleared): stop Kodi as for a stop."""
-        if not self._holding or self.pipeline.active:
+        if not self._holding or self._source_active():
             return
         self._holding = False
         log.info("Music Assistant stopped - closing Kodi's paused track")
@@ -482,7 +525,7 @@ class Bridge(Listener):
         log.debug("Kodi stopped: expected=%s was_running=%s ours=%s active=%s", expected, was_running,
                   ours, self.pipeline.active)
         holding, self._holding = self._holding, False
-        if ours and was_running and not expected and (self.pipeline.active or holding):
+        if ours and was_running and not expected and (self._source_active() or holding):
             log.info("user stopped playback in Kodi - asking Music Assistant to stop")
             self.user_action("stop")
             with self._lock:
@@ -494,7 +537,7 @@ class Bridge(Listener):
         self._output_running = False
         with self._lock:
             ours = self._current_url is not None
-        if not (ours and self.pipeline.active):
+        if not (ours and self._source_active()):
             return
         now = time.monotonic()
         self._restarts = [t for t in self._restarts if now - t < 60] + [now]
@@ -502,7 +545,10 @@ class Bridge(Listener):
             log.error("Kodi keeps ending the stream - giving up until the next stream")
             return
         log.warning("Kodi ended our live stream unexpectedly - restarting playback")
-        threading.Timer(0.5, self._post, args=(self._play_generation, self.pipeline.generation)).start()
+        if self.display_only:
+            threading.Timer(0.5, self._post, args=(self._play_display,)).start()
+        else:
+            threading.Timer(0.5, self._post, args=(self._play_generation, self.pipeline.generation)).start()
 
     def output_error_ms(self):
         """How late (ms, +) Kodi's output is vs the Sendspin timeline, from Player.getTime()."""

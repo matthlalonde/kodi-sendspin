@@ -82,6 +82,16 @@ To require pairing, turn off **Security → Allow playback without pairing**. **
 
 > Switching to the encrypted connection gives the player a new id, so Music Assistant lists it as a new device. Remove the old one in MA if you like.
 
+### Display only
+
+With **Display only (no sound)** on, Kodi shows what a Music Assistant group plays on its Now Playing screen, with artwork and controls, but plays no audio. It is useful when the TV is just the screen and the music plays on other speakers.
+
+1. In Kodi: **Add-on settings → Display only (no sound)**. The player keeps its id and pairing.
+2. In Music Assistant: displays are hidden by default. Open the player's settings and unhide it.
+3. Add it to a speaker's group. Kodi opens Now Playing when the group plays, pauses with it, and closes when the queue ends or is cleared.
+
+Kodi's remote still controls the group: pause, next, previous, and stop, which stops the whole group.
+
 ## Settings
 
 | Setting | Default | Notes |
@@ -95,6 +105,7 @@ To require pairing, turn off **Security → Allow playback without pairing**. **
 | Security → Connection | Automatic | Automatic = encrypted, falls back to legacy for servers that need it. Or *Encrypted only* / *Legacy only* |
 | Security → Allow playback without pairing | on | Guest playback in Music Assistant without pairing |
 | Security → Show pairing token / Forget pairings | | See [Pairing](#pairing) |
+| Display only (no sound) | off | Show the group's Now Playing without playing audio. See [Display only](#display-only) |
 | Stay on Now Playing when paused | on | Music Assistant's pause (or stop on a track) pauses Kodi on the track; Now Playing closes when the queue ends or is cleared |
 | Automatic sync | on | Measures and corrects Kodi's playback delay; the correction is remembered for the next stream |
 | Extra delay / sync trim | 0 ms | For TV/AVR latency; positive = later |
@@ -165,6 +176,7 @@ Run against a live Music Assistant 2.10.4 (aiosendspin 9.1.1):
 - TV/AV receiver delay is invisible to Kodi and needs the manual trim (**Sync → Extra delay**).
 - Starting or skipping takes about 3 s (the release lead), because Kodi needs ~2.4 s of buffer before it plays.
 - Kodi's *Previous* restarts the current item if pressed more than ~3 s in (Kodi behaviour), so press it twice or use MA.
+- Kodi's elapsed time counts from when Now Playing opened, not from the track's real position (after a resume, or in display-only mode).
 - Music Assistant 2.10 rejects `set_static_delay` in the hello, so delay changes from MA's UI aren't advertised (legacy wire only).
 
 ## Development

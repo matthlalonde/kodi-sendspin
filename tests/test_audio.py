@@ -215,6 +215,17 @@ class AudioTests(unittest.TestCase):
         self.pipeline.end()
         reader.join(5)
 
+    def test_silence_stream_needs_no_audio_stream(self):
+        url = self.server.silence_url(1)
+        req = urllib.request.Request(url, method="HEAD")
+        with urllib.request.urlopen(req, timeout=5) as r:
+            self.assertEqual(r.status, 200)
+        with urllib.request.urlopen(url, timeout=5) as r:
+            self.assertEqual(r.read(4), b"RIFF")
+            r.read(40)
+            data = r.read(FMT.bytes_for_us(500_000))
+        self.assertTrue(data and not data.strip(b"\0"))
+
     def test_ended_stream_returns_404(self):
         gen, _ = self.pipeline.start(FMT)
         self.pipeline.end()

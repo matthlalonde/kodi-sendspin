@@ -209,3 +209,11 @@ msgstr ""
 msgctxt "#30109"
 msgid "When Music Assistant pauses (or stops on a track), Kodi pauses on the track instead of closing Now Playing. Kodi closes it when the queue ends or is cleared."
 msgstr ""
+
+msgctxt "#30015"
+msgid "Display only (no sound)"
+msgstr ""
+
+msgctxt "#30115"
+msgid "Kodi shows what its Music Assistant group plays on Now Playing, but plays no audio. In Music Assistant, show this player (displays are hidden by default) and add it to a speaker's group."
+msgstr ""
