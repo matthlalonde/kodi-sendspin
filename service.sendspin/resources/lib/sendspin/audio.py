@@ -331,7 +331,10 @@ class Broadcaster:
         self._closed = True
         self.active_readers = 0
         self.index = deque()  # (byte_offset, local_play_time_us) for released blocks
-        self.reader_starts = []  # byte offsets where each HTTP reader started (newest last)
+        self.reader_starts = []  # where each connected HTTP reader started, in bytes (newest last)
+        # A new reader starts with the audio due this long from now, Kodi's measured
+        # startup delay. It may be negative (start in the past) and is set per stream.
+        self.start_skew_us = 0
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._pump, name="sendspin-pump", daemon=True)
 
@@ -424,18 +427,21 @@ class Broadcaster:
             tl["raw"].close()
             tl["idx"].close()
 
-    def _live_position(self):
-        """Byte offset of the audio that should be heard *now* (so each reader gets the full lead)."""
-        now = now_us()
+    def _start_position(self, target):
+        """Where a new reader starts so its first byte plays at local time ``target``.
+
+        Returns (byte offset, bytes of silence to send first). The silence covers the
+        time before the first released audio, so Kodi's start timing never depends on
+        when it opened the stream."""
         fmt = self._fmt
         for start, data, t in self._ring:
             if t is None:
                 continue
-            dur = fmt.duration_us(len(data))
-            if t + dur >= now:
-                skip = fmt.bytes_for_us(max(0, now - t))
-                return start + min(skip, len(data))
-        return self._end
+            if t > target:
+                return start, fmt.bytes_for_us(t - target)
+            if t + fmt.duration_us(len(data)) > target:
+                return start + fmt.bytes_for_us(target - t), 0
+        return self._end, 0
 
     def reader(self, generation):
         """Generator of byte blocks for one HTTP client; starts at the live edge."""
@@ -457,6 +463,8 @@ class Broadcaster:
                     best = (off, t)
                 else:
                     break
+            if best is None and self.index:
+                best = self.index[0]  # inside a reader's lead-in silence
             if best is None or fmt is None:
                 return None
             return best[1] + fmt.duration_us(offset - best[0])
@@ -477,8 +485,22 @@ class Broadcaster:
                         self._generation is not None and self._generation > generation):
                     return
                 self._cond.wait(0.1)
-            pos = self._live_position()
-            self.reader_starts.append(pos)
+            while not self._ring and not self._closed and self._generation == generation:
+                self._cond.wait(0.1)
+            pos, lead_in = self._start_position(now_us() + self.start_skew_us)
+            started = pos - lead_in
+            self.reader_starts.append(started)
+        log.debug("reader starts at %d bytes after %d bytes of silence", pos, lead_in)
+        try:
+            yield from self._read_from(generation, pos, lead_in)
+        finally:  # Kodi's tag reader opens after its player and leaves at once
+            with self._cond:
+                if started in self.reader_starts:
+                    self.reader_starts.remove(started)
+
+    def _read_from(self, generation, pos, lead_in):
+        if lead_in:
+            yield bytes(lead_in)
         while True:
             with self._cond:
                 while self._end <= pos and not self._closed and self._generation == generation:

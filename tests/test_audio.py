@@ -13,7 +13,8 @@ import urllib.request
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "service.sendspin", "resources", "lib"))
 
-from sendspin.audio import AudioFormat, AudioPipeline, WavStreamServer, apply_gain, volume_to_gain  # noqa: E402
+from sendspin.audio import (AudioFormat, AudioPipeline, Broadcaster, WavStreamServer, apply_gain,  # noqa: E402
+                            volume_to_gain)
 from sendspin.clock import now_us  # noqa: E402
 
 
@@ -116,6 +117,33 @@ class AudioTests(unittest.TestCase):
         reader.join(5)
         self.assertGreater(reader.bytes, 0)
 
+    def test_reader_start_position(self):
+        b = Broadcaster(self.pipeline)
+        b._fmt = FMT
+        t0, n = 10_000_000, FMT.bytes_for_us(1_000_000)
+        b._ring.append((0, bytes(n), t0))
+        b._end = n
+        self.assertEqual(b._start_position(t0 - 200_000), (0, FMT.bytes_for_us(200_000)))  # silence first
+        self.assertEqual(b._start_position(t0 + 300_000), (FMT.bytes_for_us(300_000), 0))
+        self.assertEqual(b._start_position(t0 + 2_000_000), (n, 0))
+
+    def test_early_reader_gets_silence_until_audio_is_due(self):
+        gen, _ = self.pipeline.start(FMT)
+        self.server.broadcaster.start_skew_us = 200_000  # Kodi takes 200 ms to start
+        due = now_us() + 1_000_000
+        for i in range(8):
+            self.pipeline.push(due + i * CHUNK_US, chunk())
+        with urllib.request.urlopen(self.server.url(gen), timeout=10) as r:
+            r.read(44)
+            data = r.read(FMT.bytes_for_us(1_000_000))
+        silence_us = FMT.duration_us(len(data) - len(data.lstrip(b"\0")))
+        # released 500 ms early, then the reader aims 200 ms ahead: ~300 ms of silence
+        self.assertAlmostEqual(silence_us, 300_000, delta=60_000)
+        b = self.server.broadcaster
+        self.assertAlmostEqual(b.play_time_of(b.reader_starts[-1] + len(data) - len(data.lstrip(b"\0"))),
+                               due, delta=2_000)
+        self.pipeline.end()
+
     def test_gain(self):
         pcm = struct.pack("<4h", 1000, -1000, 32767, -32768)
         self.assertEqual(apply_gain(pcm, 2, 1.0), pcm)
@@ -136,11 +164,12 @@ class AudioTests(unittest.TestCase):
         reader.join(5)
         self.assertIsNotNone(reader.closed_at, "HTTP stream did not close after stream end")
         self.assertLess(reader.closed_at - t_end, 2.0)
-        # first audio plays at +1.0 s and is released 0.5 s early; after 3 s we hold
-        # audio up to +3.5 s => ~2.5 s. More would mean we dumped the buffer too early.
+        # first audio plays at +1.0 s and is released 0.5 s early, after 0.5 s of silence
+        # (the reader starts at "now"); after 3 s we hold audio up to +3.5 s => ~3.0 s.
+        # More would mean we dumped the buffer too early.
         seconds = reader.bytes / (44100 * 4)
-        self.assertGreater(seconds, 2.3)
-        self.assertLess(seconds, 3.0)
+        self.assertGreater(seconds, 2.8)
+        self.assertLess(seconds, 3.4)
 
     def test_two_readers_both_get_audio(self):
         gen, _ = self.pipeline.start(FMT)
@@ -156,6 +185,22 @@ class AudioTests(unittest.TestCase):
         r2.join(5)
         self.assertGreater(r1.bytes, 44100 * 4 * 2)
         self.assertGreater(r2.bytes, 44100 * 4 * 1)
+
+    def test_only_connected_readers_count_for_sync(self):
+        gen, _ = self.pipeline.start(FMT)
+        Feeder(self.pipeline, 2).start()
+        player = urllib.request.urlopen(self.server.url(gen), timeout=10)
+        player.read(1000)
+        time.sleep(0.1)
+        with urllib.request.urlopen(self.server.url(gen), timeout=10) as tag:  # Kodi's tag reader
+            tag.read(1000)
+        b = self.server.broadcaster
+        deadline = time.monotonic() + 2
+        while len(b.reader_starts) > 1 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(len(b.reader_starts), 1)
+        player.close()
+        self.pipeline.end()
 
     def test_continuous_start_keeps_generation(self):
         gen, cont = self.pipeline.start(FMT)

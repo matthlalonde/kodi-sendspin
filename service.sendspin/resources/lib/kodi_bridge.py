@@ -1,5 +1,6 @@
 """Glue between the Sendspin client and Kodi's player / GUI."""
 
+import json
 import logging
 import os
 import queue
@@ -154,9 +155,10 @@ class Bridge(Listener):
 
     def __init__(self):
         self.clock = ClockSync()
+        self._lead_ms = _setting_int("lead_ms", 3000)
         self.pipeline = AudioPipeline(
             self.clock,
-            lead_ms=_setting_int("lead_ms", 3000),
+            lead_ms=self._lead_ms,
             static_delay_ms=_setting_int("static_delay_ms", 0),
         )
         timeline = None
@@ -178,6 +180,9 @@ class Bridge(Listener):
         self._refusals = 0  # in a row, reset on connect
         self._told_refused = False
         self._sync_gen, self._sync_since, self._sync_samples, self._sync_last = None, 0.0, [], 0.0
+        self._learned_us = self._load_learned_trim()  # remembered correction for a new stream
+        self._stream_trim_us = 0  # correction applied to the current stream so far
+        self._stream_start_us = None  # what this stream started with (None: nothing learned)
         self._queue = queue.Queue()
         self._worker_thread = threading.Thread(target=self._worker, name="sendspin-kodi", daemon=True)
 
@@ -352,6 +357,7 @@ class Bridge(Listener):
             log.info("continuing Kodi playback across stream start (generation %d)", generation)
             self._post(self._refresh_infotag)
         else:
+            self._apply_learned_trim()
             self._post(self._play_generation, generation)
 
     def on_stream_clear(self, generation):
@@ -464,6 +470,42 @@ class Bridge(Listener):
     SYNC_THRESHOLD_MS = 35.0  # Player.getTime() jitters by about ±10-15 ms
     SYNC_INTERVAL_S = 5.0
 
+    # Kodi's startup delay is about the same for every stream on a given device, so the
+    # correction auto-sync ends up with is remembered (per lead setting) and applied
+    # when Kodi's reader starts. Auto-sync then only trims what is left.
+    SYNC_FILE = "sync.json"
+
+    def _load_learned_trim(self):
+        try:
+            with open(os.path.join(profile_dir(), self.SYNC_FILE), encoding="utf-8") as f:
+                data = json.load(f)
+            trim = int(data["trim_us"])
+            if data.get("lead_ms") == self._lead_ms and abs(trim) <= self._lead_ms * 1000:
+                return trim
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        return 0
+
+    def _save_learned_trim(self):
+        try:
+            with open(os.path.join(profile_dir(), self.SYNC_FILE), "w", encoding="utf-8") as f:
+                json.dump({"lead_ms": self._lead_ms, "trim_us": self._learned_us}, f)
+        except OSError as exc:
+            log.debug("could not save sync correction: %s", exc)
+
+    def _apply_learned_trim(self):
+        """New stream (the pipeline reset its correction): start Kodi's reader at the last
+        stream's correction, so Kodi's output starts in sync."""
+        with self._lock:
+            self._stream_trim_us = 0
+            if _setting_bool("auto_sync", True):
+                self._stream_trim_us = self._learned_us
+            skew = self._stream_trim_us
+            self._stream_start_us = skew or None
+        self.http.broadcaster.start_skew_us = skew
+        if skew:
+            log.info("applying the last sync correction (%+d ms)", skew // 1000)
+
     def _auto_sync(self):
         """Measure Kodi's output vs the Sendspin timeline and nudge it into place."""
         if not _setting_bool("auto_sync", True):
@@ -485,6 +527,13 @@ class Bridge(Listener):
         median = sorted(self._sync_samples)[2]
         if abs(median) >= self.SYNC_THRESHOLD_MS:
             self.pipeline.adjust_output(int(median * 1000))
+            with self._lock:
+                self._stream_trim_us += int(median * 1000)
+                start = self._stream_start_us
+                # Kodi's startup varies by ~200 ms between plays: average with what we knew.
+                self._learned_us = self._stream_trim_us if start is None \
+                    else (start + self._stream_trim_us) // 2
+            self._save_learned_trim()
             self._sync_last = now
             self._sync_samples = []
             self._sync_since = now  # wait for Kodi to settle again before re-measuring

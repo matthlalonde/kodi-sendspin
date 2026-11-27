@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+- Kodi's stream now starts with the audio due when Kodi will actually play it (silence until the first audio), so Kodi's start no longer depends on when it opens the stream
+- Automatic sync remembers Kodi's startup delay (averaged over streams, per lead setting) and applies it at the next stream start: on a Raspberry Pi the start is now within about ±110 ms instead of up to 650 ms off, and auto-sync fixes the rest about 10 s in
+- Automatic sync measures against Kodi's player stream, not its short-lived tag reader (was 40-90 ms off)
+
 ## 1.1.0, 2026-11-27
 - Encrypted Sendspin 1.0 connection (Noise `KKpsk2_25519_ChaChaPoly_SHA256`), in pure Python with faster backends when available (`cryptography`, or OpenSSL's libcrypto)
 - Works with current Music Assistant without "Allow legacy clients"

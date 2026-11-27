@@ -14,7 +14,7 @@ with title, artist and artwork on Kodi's own *Now Playing* screen.
 
 - Registers with Music Assistant as a native **Sendspin player** (shows up like any other speaker)
 - **Clock-synchronised playback**: audio is released against the server timeline
-- **Automatic sync**: measures Kodi's own playback delay and corrects it (≈ ±20 ms in tests)
+- **Automatic sync**: measures Kodi's own playback delay and corrects it (≈ ±20 ms in tests), and remembers the correction so the next stream starts in sync
 - **Now Playing** in Kodi: title, artist, album, artwork, live updates on track change
 - **Volume / mute from Music Assistant** (applied to the stream; Kodi's own volume untouched)
 - **Kodi remote → Music Assistant**: Pause, Stop, Next and Previous control the MA queue
@@ -95,7 +95,7 @@ To require pairing, turn off **Security → Allow playback without pairing**. **
 | Security → Connection | Automatic | Automatic = encrypted, falls back to legacy for servers that need it. Or *Encrypted only* / *Legacy only* |
 | Security → Allow playback without pairing | on | Guest playback in Music Assistant without pairing |
 | Security → Show pairing token / Forget pairings | | See [Pairing](#pairing) |
-| Automatic sync | on | Measures and corrects Kodi's playback delay |
+| Automatic sync | on | Measures and corrects Kodi's playback delay; the correction is remembered for the next stream |
 | Extra delay / sync trim | 0 ms | For TV/AVR latency; positive = later |
 | Release audio ahead by *(expert)* | 3000 ms | Must exceed Kodi's own buffering (~2.4 s) |
 | Debug logging *(expert)* | off | Verbose logs in `kodi.log` |
