@@ -6,6 +6,7 @@
 import os
 import sys
 import threading
+import time
 import types
 import unittest
 
@@ -110,6 +111,8 @@ class DisplayOnlyTest(_BridgeTest):
                                        broadcaster=types.SimpleNamespace(wait_readers_closed=lambda t: True))
         b.is_our_item = lambda: bool(b.started) and not b.stopped
         b.other_media_playing = lambda: False
+        b.OPEN_NOW_PLAYING_S = 0.0
+        self.addCleanup(kodi_bridge.xbmcgui.CURRENT_WINDOW.__setitem__, 0, 10000)
 
     def test_group_playing_shows_now_playing(self):
         self.b.on_group({"playback_state": "playing"})
@@ -131,6 +134,33 @@ class DisplayOnlyTest(_BridgeTest):
         self.b.metadata = QUEUE_END
         self.b.on_group({"playback_state": "stopped"})
         self.assertEqual(self.b.stopped, [True])
+
+    def test_opens_now_playing_from_home_only(self):
+        self.b.OPEN_NOW_PLAYING_S = 0.0
+        kodi_bridge.xbmc.EVENTS.clear()
+        kodi_bridge.xbmcgui.CURRENT_WINDOW[0] = 10025  # browsing a menu
+        self.b.on_group({"playback_state": "playing"})
+        time.sleep(0.1)
+        self.assertNotIn(("builtin", "ActivateWindow(visualisation)"), kodi_bridge.xbmc.EVENTS)
+        kodi_bridge.xbmcgui.CURRENT_WINDOW[0] = 10000  # Home
+        self.b._open_now_playing()
+        self.assertIn(("builtin", "ActivateWindow(visualisation)"), kodi_bridge.xbmc.EVENTS)
+
+    def test_party_link_becomes_a_qr_image(self):
+        import tempfile
+        folder = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, folder)
+        real = kodi_bridge.profile_dir
+        kodi_bridge.profile_dir = lambda: folder
+        self.addCleanup(setattr, kodi_bridge, "profile_dir", real)
+        shown = []
+        self.b.overlay = types.SimpleNamespace(set_qr=lambda path, caption: shown.append(path))
+        self.b.on_party("https://music.example.org/?join=AB12")
+        self.assertTrue(shown[0].endswith(".png") and os.path.exists(shown[0]))
+        with open(shown[0], "rb") as f:
+            self.assertEqual(f.read(8), b"\x89PNG\r\n\x1a\n")
+        self.b.on_party(None)
+        self.assertEqual(shown[1], None)
 
     def test_speaker_mode_ignores_group_state(self):
         self.b.display_only = False

@@ -18,3 +18,9 @@ class ListItem:
 class Dialog:
     def notification(self, heading, message, icon="", time=5000, sound=True):
         xbmc.EVENTS.append(("notification", heading, message, "SOUND!" if sound else "silent"))
+
+CURRENT_WINDOW = [10000]  # Home
+
+
+def getCurrentWindowId():
+    return CURRENT_WINDOW[0]

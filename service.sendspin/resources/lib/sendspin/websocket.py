@@ -2,14 +2,15 @@
 
 Kodi on Android cannot install compiled Python packages, so this module only
 uses the standard library. It supports what Sendspin needs: text + binary
-frames, fragmentation, ping/pong and close. No extensions, no TLS on purpose
-(Sendspin runs on the local network; TLS can be added with ``ssl`` later).
+frames, fragmentation, ping/pong and close. No extensions. ``wss://`` uses the
+standard ``ssl`` module with certificate checks (for Music Assistant's web API).
 """
 
 import base64
 import hashlib
 import os
 import socket
+import ssl
 import struct
 import threading
 from urllib.parse import urlparse
@@ -51,23 +52,28 @@ class WebSocket:
     # -- connection -------------------------------------------------------
     def connect(self):
         u = urlparse(self.url)
-        if u.scheme not in ("ws",):
-            raise WebSocketError("only ws:// URLs are supported, got %r" % self.url)
-        host, port = u.hostname, u.port or 80
+        if u.scheme not in ("ws", "wss"):
+            raise WebSocketError("only ws:// and wss:// URLs are supported, got %r" % self.url)
+        secure = u.scheme == "wss"
+        default_port = 443 if secure else 80
+        host, port = u.hostname, u.port or default_port
         path = u.path or "/"
         if u.query:
             path += "?" + u.query
         sock = socket.create_connection((host, port), timeout=self._timeout)
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        if secure:
+            sock = ssl.create_default_context().wrap_socket(sock, server_hostname=host)
+        host_header = host if port == default_port else "%s:%d" % (host, port)
         key = base64.b64encode(os.urandom(16)).decode()
         req = (
             "GET %s HTTP/1.1\r\n"
-            "Host: %s:%d\r\n"
+            "Host: %s\r\n"
             "Upgrade: websocket\r\n"
             "Connection: Upgrade\r\n"
             "Sec-WebSocket-Key: %s\r\n"
             "Sec-WebSocket-Version: 13\r\n"
-            "User-Agent: kodi-sendspin\r\n\r\n" % (path, host, port, key)
+            "User-Agent: kodi-sendspin\r\n\r\n" % (path, host_header, key)
         )
         sock.sendall(req.encode())
         resp = b""

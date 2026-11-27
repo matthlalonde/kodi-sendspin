@@ -217,3 +217,51 @@ msgstr ""
 msgctxt "#30115"
 msgid "Kodi shows what its Music Assistant group plays on Now Playing, but plays no audio. In Music Assistant, show this player (displays are hidden by default) and add it to a speaker's group."
 msgstr ""
+
+msgctxt "#30040"
+msgid "Lyrics and party mode"
+msgstr ""
+
+msgctxt "#30041"
+msgid "Music Assistant web address"
+msgstr ""
+
+msgctxt "#30141"
+msgid "The address you open Music Assistant at, for example https://music.example.org or 192.168.1.10:8095. Empty: the Sendspin server on port 8095."
+msgstr ""
+
+msgctxt "#30042"
+msgid "API token"
+msgstr ""
+
+msgctxt "#30142"
+msgid "A long-lived token from Music Assistant: Settings > Profile > Security > Long-lived access tokens. Or put it in ma_token.txt in the add-on's data folder. Without a token, lyrics and the party QR code are off."
+msgstr ""
+
+msgctxt "#30043"
+msgid "Show lyrics"
+msgstr ""
+
+msgctxt "#30143"
+msgid "Shows Music Assistant's synced lyrics on Now Playing, and puts the lyrics in the track info for skins and lyrics add-ons."
+msgstr ""
+
+msgctxt "#30044"
+msgid "Show the party-mode QR code"
+msgstr ""
+
+msgctxt "#30144"
+msgid "While Music Assistant's party mode plays to this player, shows the guest QR code in a corner of Now Playing."
+msgstr ""
+
+msgctxt "#30215"
+msgid "Scan to add songs"
+msgstr ""
+
+msgctxt "#30216"
+msgid "Music Assistant refused the API token"
+msgstr ""
+
+msgctxt "#30217"
+msgid "Can't reach Music Assistant's web API at %s"
+msgstr ""

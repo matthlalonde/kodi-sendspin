@@ -7,6 +7,8 @@ def log(msg, level=LOGINFO):
     print("KODI-LOG[%d] %s" % (level, msg), flush=True)
 def getCondVisibility(condition):
     return condition == "Player.Paused" and Player._state["playing"] and Player._state["paused"]
+def executebuiltin(command, wait=False):
+    EVENTS.append(("builtin", command))
 def getInfoLabel(label):
     return {"System.FriendlyName": "FakeKodi", "System.BuildVersion": "21.2 (21.2.0) Git:fake"}.get(label, "")
 class Monitor:

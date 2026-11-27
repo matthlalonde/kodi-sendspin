@@ -9,6 +9,7 @@ import threading
 import time
 import urllib.parse
 import uuid
+from zlib import crc32 as zlib_crc
 
 import xbmc
 import xbmcaddon
@@ -21,6 +22,11 @@ from sendspin.client import MODE_AUTO, MODE_LEGACY, MODE_SECURE, Listener, Sends
 from sendspin.clock import ClockSync, now_us
 from sendspin.discovery import discover, reachable
 from sendspin.identity import Identity
+from sendspin.lyrics import Lyrics
+from sendspin.ma_api import MusicAssistantAPI
+from sendspin.ma_api import Listener as APIListener
+from sendspin.qr import encode as qr_encode
+from sendspin.qr import to_png
 
 ADDON = xbmcaddon.Addon()
 ADDON_ID = ADDON.getAddonInfo("id")
@@ -148,7 +154,19 @@ class SendspinPlayer(xbmc.Player):
         self.bridge.on_kodi_ended()
 
 
-class Bridge(Listener):
+def ma_token():
+    """The Music Assistant API token: the setting, else ma_token.txt in the add-on's data folder."""
+    token = _setting_str("ma_token")
+    if token:
+        return token
+    try:
+        with open(os.path.join(profile_dir(), "ma_token.txt"), encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+class Bridge(Listener, APIListener):
     """Owns pipeline + HTTP server + Sendspin client and drives Kodi."""
 
     SKIP_DEDUP_S = 2.0  # Kodi's probe + open of one sentinel arrive well within this
@@ -190,6 +208,10 @@ class Bridge(Listener):
         self._stream_start_us = None  # what this stream started with (None: nothing learned)
         self._queue = queue.Queue()
         self._worker_thread = threading.Thread(target=self._worker, name="sendspin-kodi", daemon=True)
+        self.api = None  # Music Assistant's web API: lyrics and party mode
+        self.overlay = None
+        self._lyrics = None  # (track name, Lyrics) for the current track
+        self._told_api = set()  # API errors already shown
 
     # -- lifecycle ---------------------------------------------------------
     def start(self, server_url):
@@ -210,8 +232,26 @@ class Bridge(Listener):
                  ident.client_id, self.client.client_id, mode, " display only" if self.display_only else "",
                  server_url, self.url_prefix)
         self.client.start()
+        self._start_api(server_url, self.client.client_id if mode == MODE_LEGACY else ident.client_id)
+
+    def _start_api(self, server_url, player_id):
+        token = ma_token()
+        if not token or not (_setting_bool("show_lyrics", True) or _setting_bool("show_party_qr", True)):
+            return
+        address = _setting_str("ma_url") or urllib.parse.urlparse(server_url).hostname
+        import overlay  # Kodi-only module, kept out of the bridge's import for the tests
+        self.overlay = overlay.Overlay(ADDON.getAddonInfo("path"), self._track_position_ms,
+                                       lambda: self.metadata.get("title"))
+        self.overlay.start()
+        self.api = MusicAssistantAPI(address, token, player_id, self)
+        log.info("Music Assistant API at %s for player %s", self.api.url, player_id)
+        self.api.start()
 
     def stop(self):
+        if self.api:
+            self.api.stop()
+        if self.overlay:
+            self.overlay.stop()
         if self.client:
             self.client.stop()
         self._stop_kodi_player()
@@ -256,6 +296,9 @@ class Bridge(Listener):
         if art:
             li.setArt({"thumb": art, "icon": art, "fanart": art, "album.thumb": art})
         tag.setComment(L(30204) % (self.client.server_name if self.client else L(30203)))
+        lyrics = self._lyrics
+        if lyrics and (lyrics[0] or "").casefold() == title.casefold() and hasattr(tag, "setLyrics"):
+            tag.setLyrics(lyrics[1].plain_text())  # for skins and lyrics add-ons
         return li
 
     @staticmethod
@@ -390,6 +433,8 @@ class Bridge(Listener):
         elif was and not playing:
             self.on_stream_end()
 
+    OPEN_NOW_PLAYING_S = 2.0
+
     def _play_display(self):
         """Show the group's track on Now Playing over a silent local stream."""
         if not self._display_playing:
@@ -408,6 +453,14 @@ class Bridge(Listener):
             return
         self._display_n += 1
         self._start_kodi(self.http.silence_url(self._display_n), self._display_n)
+        # Display only: Now Playing is the point. Open it, but only from the Home screen
+        # (never pull someone out of a menu they are browsing). It needs playback started.
+        threading.Timer(self.OPEN_NOW_PLAYING_S, self._post, args=(self._open_now_playing,)).start()
+
+    def _open_now_playing(self):
+        if xbmcgui.getCurrentWindowId() == 10000 and self.is_our_item():
+            log.info("display only: opening Now Playing")
+            xbmc.executebuiltin("ActivateWindow(visualisation)")
 
     def on_stream_clear(self, generation):
         pass  # same Kodi stream continues; queued audio was dropped by the pipeline
@@ -480,6 +533,47 @@ class Bridge(Listener):
 
     def on_volume(self, volume, muted):
         log.info("volume=%s muted=%s", volume, muted)
+
+    # -- Music Assistant API (its own threads) ---------------------------------
+    def _track_position_ms(self):
+        """Where the current track is now, from the Sendspin metadata (None when unknown)."""
+        md = self.metadata or {}
+        progress = md.get("progress") or {}
+        at, now = md.get("timestamp"), self.clock.server_now()
+        if progress.get("track_progress") is None or at is None or now is None:
+            return None
+        speed = (progress.get("playback_speed") or 0) / 1000.0
+        return progress["track_progress"] + (now - at) / 1000.0 * speed
+
+    def on_lyrics(self, name, plain, lrc):
+        lyrics = Lyrics(plain, lrc) if (plain or lrc) else None
+        self._lyrics = (name, lyrics) if lyrics else None
+        if self.overlay and _setting_bool("show_lyrics", True):
+            self.overlay.set_lyrics(name, lyrics)
+        self._post(self._refresh_infotag)
+
+    def on_party(self, url):
+        if not (self.overlay and _setting_bool("show_party_qr", True)):
+            return
+        if not url:
+            self.overlay.set_qr(None, None)
+            return
+        # a new file name per link: Kodi caches images by path
+        path = os.path.join(profile_dir(), "party-%08x.png" % zlib_crc(url.encode("utf-8")))
+        if not os.path.exists(path):
+            for old in os.listdir(profile_dir()):
+                if old.startswith("party-") and old.endswith(".png"):
+                    os.remove(os.path.join(profile_dir(), old))
+            with open(path, "wb") as f:
+                f.write(to_png(qr_encode(url), scale=8, border=2))
+        log.info("party mode on: showing the guest QR code for %s", url)
+        self.overlay.set_qr(path, L(30215))
+
+    def on_api_error(self, reason):
+        if reason in self._told_api:
+            return
+        self._told_api.add(reason)
+        self._post(notify, L(30216) if reason == "auth" else L(30217) % self.api.url, 10000)
 
     # -- Kodi worker -------------------------------------------------------------
     def _post(self, fn, *args):

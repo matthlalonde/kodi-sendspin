@@ -92,6 +92,20 @@ With **Display only (no sound)** on, Kodi shows what a Music Assistant group pla
 
 Kodi's remote still controls the group: pause, next, previous, and stop, which stops the whole group.
 
+### Lyrics and party mode
+
+Sendspin does not carry lyrics or party mode, so the add-on can also talk to Music Assistant's own web API. It needs a long-lived token: in Music Assistant, **Settings → Profile → Security → Long-lived access tokens → Create new token**.
+
+1. In Kodi: **Add-on settings → Lyrics and party mode**. Set **Music Assistant web address** (the address you open MA at, for example `https://music.example.org` or `192.168.1.10:8095`; empty means the Sendspin server on port 8095).
+2. Paste the token into **API token**, or put it in `ma_token.txt` in the add-on's data folder, which is easier than typing it on a TV.
+
+Then, on Kodi's Now Playing screen:
+
+- **Synced lyrics** show line by line, in time with the music, on a band across the bottom. Plain (unsynced) lyrics go into the track info, for skins and lyrics add-ons.
+- While **party mode** plays to this player's group, its guest QR code shows in the top-right corner, so guests can scan it to add songs.
+
+Both hide while Kodi's player controls are open. In display-only mode, the add-on opens Now Playing by itself when playback starts from Kodi's Home screen.
+
 ## Settings
 
 | Setting | Default | Notes |
@@ -106,6 +120,8 @@ Kodi's remote still controls the group: pause, next, previous, and stop, which s
 | Security → Allow playback without pairing | on | Guest playback in Music Assistant without pairing |
 | Security → Show pairing token / Forget pairings | | See [Pairing](#pairing) |
 | Display only (no sound) | off | Show the group's Now Playing without playing audio. See [Display only](#display-only) |
+| Lyrics and party mode → web address / API token | | See [Lyrics and party mode](#lyrics-and-party-mode) |
+| Lyrics and party mode → Show lyrics / Show the party-mode QR code | on | Need the API token |
 | Stay on Now Playing when paused | on | Music Assistant's pause (or stop on a track) pauses Kodi on the track; Now Playing closes when the queue ends or is cleared |
 | Automatic sync | on | Measures and corrects Kodi's playback delay; the correction is remembered for the next stream |
 | Extra delay / sync trim | 0 ms | For TV/AVR latency; positive = later |

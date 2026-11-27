@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Lyrics and the party-mode QR code over Now Playing. Shown modeless, so the remote keeps
+     working. The service fills Window(Home).Property(Sendspin.*); it hides while Kodi's
+     player controls are open. -->
+<window type="dialog">
+    <zorder>0</zorder>
+    <controls>
+        <control type="group">
+            <visible>!Window.IsVisible(musicosd) + !Player.ShowInfo + !Window.IsVisible(playerprocessinfo)</visible>
+            <!-- lyrics: previous, current, next -->
+            <control type="group">
+                <visible>!String.IsEmpty(Window(Home).Property(Sendspin.Lyrics))</visible>
+                <animation effect="fade" time="300">VisibleChange</animation>
+                <control type="image">
+                    <left>160</left><top>780</top><width>1600</width><height>230</height>
+                    <texture colordiffuse="D2000000">sendspin-white.png</texture>
+                </control>
+                <control type="label">
+                    <left>200</left><top>795</top><width>1520</width><height>50</height>
+                    <font>font27</font><textcolor>B4FFFFFF</textcolor><shadowcolor>FF000000</shadowcolor>
+                    <align>center</align><aligny>center</aligny>
+                    <label>$INFO[Window(Home).Property(Sendspin.Lyrics.Previous)]</label>
+                </control>
+                <control type="label">
+                    <left>200</left><top>855</top><width>1520</width><height>80</height>
+                    <font>font45</font><textcolor>FFFFFFFF</textcolor><shadowcolor>FF000000</shadowcolor>
+                    <align>center</align><aligny>center</aligny><scroll>true</scroll>
+                    <label>$INFO[Window(Home).Property(Sendspin.Lyrics.Current)]</label>
+                </control>
+                <control type="label">
+                    <left>200</left><top>945</top><width>1520</width><height>50</height>
+                    <font>font27</font><textcolor>B4FFFFFF</textcolor><shadowcolor>FF000000</shadowcolor>
+                    <align>center</align><aligny>center</aligny>
+                    <label>$INFO[Window(Home).Property(Sendspin.Lyrics.Next)]</label>
+                </control>
+            </control>
+            <!-- party mode: guest QR code, top right -->
+            <control type="group">
+                <visible>!String.IsEmpty(Window(Home).Property(Sendspin.PartyQR))</visible>
+                <animation effect="fade" time="300">VisibleChange</animation>
+                <left>1560</left><top>60</top>
+                <control type="image">
+                    <left>0</left><top>0</top><width>300</width><height>360</height>
+                    <texture colordiffuse="FFFFFFFF">sendspin-white.png</texture>
+                </control>
+                <control type="image">
+                    <left>20</left><top>20</top><width>260</width><height>260</height>
+                    <aspectratio>keep</aspectratio>
+                    <texture>$INFO[Window(Home).Property(Sendspin.PartyQR)]</texture>
+                </control>
+                <control type="label">
+                    <left>10</left><top>290</top><width>280</width><height>60</height>
+                    <font>font13</font><textcolor>FF000000</textcolor>
+                    <align>center</align><aligny>center</aligny><wrapmultiline>true</wrapmultiline>
+                    <label>$INFO[Window(Home).Property(Sendspin.PartyCaption)]</label>
+                </control>
+            </control>
+        </control>
+    </controls>
+</window>

@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Lyrics and party mode, through Music Assistant's web API (needs a long-lived token): synced lyrics on Now Playing, plain lyrics in the track info, and the party-mode guest QR code while party mode plays to this player
+- Display only opens Now Playing by itself when playback starts from the Home screen
 - Display only (no sound): Kodi shows a Music Assistant group's Now Playing without playing audio. In MA, unhide the player and add it to a speaker's group
 - Pausing in Music Assistant keeps Kodi paused on Now Playing; it closes when the queue ends or is cleared (setting: Stay on Now Playing when paused). Kodi also pauses at once instead of playing out its ~3 s buffer
 - Kodi's stream now starts with the audio due when Kodi will actually play it (silence until the first audio), so Kodi's start no longer depends on when it opens the stream
