@@ -95,6 +95,7 @@ To require pairing, turn off **Security → Allow playback without pairing**. **
 | Security → Connection | Automatic | Automatic = encrypted, falls back to legacy for servers that need it. Or *Encrypted only* / *Legacy only* |
 | Security → Allow playback without pairing | on | Guest playback in Music Assistant without pairing |
 | Security → Show pairing token / Forget pairings | | See [Pairing](#pairing) |
+| Stay on Now Playing when paused | on | Music Assistant's pause (or stop on a track) pauses Kodi on the track; Now Playing closes when the queue ends or is cleared |
 | Automatic sync | on | Measures and corrects Kodi's playback delay; the correction is remembered for the next stream |
 | Extra delay / sync trim | 0 ms | For TV/AVR latency; positive = later |
 | Release audio ahead by *(expert)* | 3000 ms | Must exceed Kodi's own buffering (~2.4 s) |

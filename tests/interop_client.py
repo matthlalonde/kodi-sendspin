@@ -9,6 +9,7 @@ No Kodi and no speakers: audio chunks are counted in the pipeline, never played.
 """
 
 import argparse
+import json
 import logging
 import os
 import sys
@@ -56,6 +57,7 @@ def main():
     parser.add_argument("--mode", default="secure", choices=["secure", "legacy", "auto"])
     parser.add_argument("--seconds", type=float, default=10)
     parser.add_argument("--print-token", action="store_true", help="print the pairing token and exit")
+    parser.add_argument("--log-messages", action="store_true", help="print every JSON message from the server")
     args = parser.parse_args()
     logging.basicConfig(stream=sys.stdout, level=logging.INFO, format="CLIENT_LOG %(name)s %(levelname)s %(message)s")
 
@@ -76,6 +78,15 @@ def main():
     pipeline.push = counting_push
     recorder = Recorder()
     client = SendspinClient(args.url, "kodi-test", "Kodi Interop", pipeline, recorder, identity=ident, mode=args.mode)
+    if args.log_messages:
+        on_text = client._on_text  # noqa: SLF001
+
+        def logging_on_text(msg, rx):
+            if msg.get("type") != "server/time":
+                print("SERVER_MSG %.3f %s" % (time.monotonic(), json.dumps(msg)), flush=True)
+            return on_text(msg, rx)
+
+        client._on_text = logging_on_text  # noqa: SLF001
     client.start()
     time.sleep(args.seconds)
     category = client._psk_category  # noqa: SLF001 - peek at the session for the summary

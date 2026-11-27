@@ -30,6 +30,11 @@
                     <default>true</default>
                     <control type="toggle"/>
                 </setting>
+                <setting id="keep_paused" type="boolean" label="30009" help="30109">
+                    <level>0</level>
+                    <default>true</default>
+                    <control type="toggle"/>
+                </setting>
                 <setting id="notifications" type="boolean" label="30005" help="30105">
                     <level>0</level>
                     <default>true</default>

@@ -5,6 +5,8 @@ EVENTS = []
 ABORT = threading.Event()
 def log(msg, level=LOGINFO):
     print("KODI-LOG[%d] %s" % (level, msg), flush=True)
+def getCondVisibility(condition):
+    return condition == "Player.Paused" and Player._state["playing"] and Player._state["paused"]
 def getInfoLabel(label):
     return {"System.FriendlyName": "FakeKodi", "System.BuildVersion": "21.2 (21.2.0) Git:fake"}.get(label, "")
 class Monitor:
@@ -46,6 +48,9 @@ class Player:
         try:
             with urllib.request.urlopen(url, timeout=10) as r:
                 while Player._state["gen"] == gen and Player._state["playing"]:
+                    if Player._state["paused"]:  # a paused player reads nothing
+                        time.sleep(0.05)
+                        continue
                     b = r.read(8192)
                     if not b: break
                     Player.stats["bytes"] += len(b)

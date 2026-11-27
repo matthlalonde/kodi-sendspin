@@ -201,3 +201,11 @@ msgstr ""
 msgctxt "#30214"
 msgid "Pairings removed"
 msgstr ""
+
+msgctxt "#30009"
+msgid "Stay on Now Playing when paused"
+msgstr ""
+
+msgctxt "#30109"
+msgid "When Music Assistant pauses (or stops on a track), Kodi pauses on the track instead of closing Now Playing. Kodi closes it when the queue ends or is cleared."
+msgstr ""

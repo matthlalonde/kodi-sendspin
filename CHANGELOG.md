@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Pausing in Music Assistant keeps Kodi paused on Now Playing; it closes when the queue ends or is cleared (setting: Stay on Now Playing when paused). Kodi also pauses at once instead of playing out its ~3 s buffer
 - Kodi's stream now starts with the audio due when Kodi will actually play it (silence until the first audio), so Kodi's start no longer depends on when it opens the stream
 - Automatic sync remembers Kodi's startup delay (averaged over streams, per lead setting) and applies it at the next stream start: on a Raspberry Pi the start is now within about ±110 ms instead of up to 650 ms off, and auto-sync fixes the rest about 10 s in
 - Automatic sync measures against Kodi's player stream, not its short-lived tag reader (was 40-90 ms off)

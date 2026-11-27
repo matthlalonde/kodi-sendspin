@@ -131,11 +131,11 @@ class SendspinPlayer(xbmc.Player):
         self.bridge = bridge
 
     def onPlayBackPaused(self):  # noqa: N802
-        if self.bridge.is_our_item():
+        if self.bridge.is_our_item() and not self.bridge.took_own_toggle():
             self.bridge.user_action("pause")
 
     def onPlayBackResumed(self):  # noqa: N802
-        if self.bridge.is_our_item():
+        if self.bridge.is_our_item() and not self.bridge.took_own_toggle():
             self.bridge.user_action("play")
 
     def onPlayBackStopped(self):  # noqa: N802
@@ -177,6 +177,8 @@ class Bridge(Listener):
         self._last_skip_path = None
         self._last_skip_at = 0.0
         self._last_play_call = 0.0
+        self._holding = False  # Kodi is paused on our track because Music Assistant paused
+        self._own_toggle = False  # the next pause/resume event is ours, not the user's
         self._refusals = 0  # in a row, reset on connect
         self._told_refused = False
         self._sync_gen, self._sync_since, self._sync_samples, self._sync_last = None, 0.0, [], 0.0
@@ -290,6 +292,9 @@ class Bridge(Listener):
             log.info("other media started while waiting - not taking over playback")
             return
         with self._lock:
+            # Playing over our paused track unpauses Kodi: that resume is ours, not the user's.
+            self._own_toggle = self._holding and xbmc.getCondVisibility("Player.Paused")
+            self._holding = False
             self._current_url = url
             self._expect_stop = True  # play() stops the previous item first
             self._last_play_call = time.monotonic()
@@ -350,6 +355,7 @@ class Bridge(Listener):
         self._post(notify, L(30208) % server_name)
 
     def on_disconnected(self):
+        self._holding = False
         self._post(self._stop_kodi_player)
 
     def on_stream_start(self, fmt, generation, continuous=False):
@@ -363,23 +369,71 @@ class Bridge(Listener):
     def on_stream_clear(self, generation):
         pass  # same Kodi stream continues; queued audio was dropped by the pipeline
 
+    # A pause in Music Assistant ends the stream, then sends the track info frozen
+    # (speed 0) right after. Wait that long before telling a pause from a stop.
+    PAUSE_SETTLE_S = 0.5
+
+    def _ma_paused(self):
+        """Music Assistant holds a track at a position (pause), rather than having stopped."""
+        md = self.metadata or {}
+        progress = md.get("progress") or {}
+        return bool(md.get("title")) and progress.get("playback_speed") == 0 \
+            and (progress.get("track_progress") or 0) > 0
+
     def on_stream_end(self):
-        # The HTTP stream is closed by the pump, so Kodi reaches end-of-stream and stops on
-        # its own. Only fall back to Player.stop() once all readers are gone (no deadlock).
         def _end():
+            time.sleep(self.PAUSE_SETTLE_S)
+            if self.pipeline.active:
+                return  # a new stream already started
+            if self._hold_paused():
+                return
+            # The HTTP stream is closed by the pump, so Kodi reaches end-of-stream and stops on
+            # its own. Only fall back to Player.stop() once all readers are gone (no deadlock).
             with self._lock:
                 self._current_url = None
                 self._expect_stop = True
             if self.http.broadcaster.wait_readers_closed(5.0):
                 time.sleep(0.5)
             if self.pipeline.active:
-                return  # a new stream already started
+                return
             self._stop_kodi_player()
         self._post(_end)
+
+    def _hold_paused(self):
+        """Music Assistant paused: pause Kodi on our track so Now Playing stays up."""
+        if not (_setting_bool("keep_paused", True) and self._ma_paused() and self.is_our_item()):
+            return False
+        if self._holding:
+            return True  # the client reports a stream end twice
+        if not xbmc.getCondVisibility("Player.Paused"):
+            with self._lock:
+                self._own_toggle = True
+            self.player.pause()
+        self._holding = True
+        log.info("Music Assistant paused - keeping Kodi paused on the track")
+        return True
+
+    def _release_hold(self):
+        """The paused track is gone (stopped, queue cleared): stop Kodi as for a stop."""
+        if not self._holding or self.pipeline.active:
+            return
+        self._holding = False
+        log.info("Music Assistant stopped - closing Kodi's paused track")
+        with self._lock:
+            self._current_url = None
+            self._expect_stop = True
+        self._stop_kodi_player()
+
+    def took_own_toggle(self):
+        with self._lock:
+            own, self._own_toggle = self._own_toggle, False
+        return own
 
     def on_metadata(self, metadata):
         self.metadata = metadata
         self._post(self._refresh_infotag)
+        if self._holding and not self._ma_paused():
+            self._post(self._release_hold)
 
     def on_volume(self, volume, muted):
         log.info("volume=%s muted=%s", volume, muted)
@@ -427,7 +481,8 @@ class Bridge(Listener):
             ours = self._current_url is not None
         log.debug("Kodi stopped: expected=%s was_running=%s ours=%s active=%s", expected, was_running,
                   ours, self.pipeline.active)
-        if ours and was_running and not expected and self.pipeline.active:
+        holding, self._holding = self._holding, False
+        if ours and was_running and not expected and (self.pipeline.active or holding):
             log.info("user stopped playback in Kodi - asking Music Assistant to stop")
             self.user_action("stop")
             with self._lock:
