@@ -154,6 +154,14 @@ class SendspinPlayer(xbmc.Player):
         self.bridge.on_kodi_ended()
 
 
+def _sentinel_number(path):
+    """The stream number in a sentinel URL (``/ctl/next/3.wav`` -> 3), or None."""
+    try:
+        return int((path or "").rsplit("/", 1)[-1].split(".")[0])
+    except ValueError:
+        return None
+
+
 def ma_token():
     """The Music Assistant API token: the setting, else ma_token.txt in the add-on's data folder."""
     token = _setting_str("ma_token")
@@ -311,7 +319,16 @@ class Bridge(Listener, APIListener):
         return li
 
     def on_remote_skip(self, action, path=None):
-        """HTTP thread: Kodi opened a sentinel -> skip in MA; MA then restarts our stream."""
+        """HTTP thread: Kodi opened a sentinel -> skip in MA; MA then restarts our stream.
+
+        Kodi waits for this answer on its main thread, so decide at once and never block."""
+        number = _sentinel_number(path)
+        current = self._display_n if self.display_only else self.pipeline.generation
+        if number is not None and (number != current or not (self._source_active() or self._holding)):
+            # Kodi moved to the sentinel by itself (our stream ended or failed), not a button press
+            log.info("ignoring Kodi's %s entry for stream %d (now %d, %s)", action, number, current,
+                     "playing" if self._source_active() else "stopped")
+            return
         with self._lock:
             # Kodi opens a playlist item twice (probe + open) within a moment: one press = one skip
             now = time.monotonic()
@@ -322,8 +339,10 @@ class Bridge(Listener, APIListener):
         with self._lock:
             self._expect_stop = True
             self._last_play_call = time.monotonic()  # Kodi will stop/err on the sentinel: not a user stop
-        if self.client:
-            self.client.send_controller(action)
+        if self.client:  # in the background: a slow server must not stall Kodi
+            self._skip_thread = threading.Thread(target=self.client.send_controller, args=(action,),
+                                                 name="sendspin-skip", daemon=True)
+            self._skip_thread.start()
 
     def _play_generation(self, generation):
         if _setting_bool("yield_to_video", True) and self.other_media_playing():
@@ -343,9 +362,11 @@ class Bridge(Listener, APIListener):
         self._start_kodi(url, generation)
 
     def _start_kodi(self, url, generation):
+        # Playing over our paused track unpauses Kodi: that resume is ours, not the user's.
+        # Never call Kodi while holding our lock: Kodi may be waiting on us (deadlock).
+        unpausing = self._holding and xbmc.getCondVisibility("Player.Paused")
         with self._lock:
-            # Playing over our paused track unpauses Kodi: that resume is ours, not the user's.
-            self._own_toggle = self._holding and xbmc.getCondVisibility("Player.Paused")
+            self._own_toggle = unpausing
             self._holding = False
             self._current_url = url
             self._expect_stop = True  # play() stops the previous item first

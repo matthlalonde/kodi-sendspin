@@ -291,22 +291,54 @@ class SkipDedupTest(unittest.TestCase):
         b = kodi_bridge.Bridge.__new__(kodi_bridge.Bridge)
         b._lock = threading.Lock()
         b._last_skip_path, b._last_skip_at = None, 0.0
+        b.display_only = b._display_playing = b._holding = False
+        b._display_n = 0
+        b.pipeline = type("P", (), {"generation": 3, "active": True})()
         b.sent = []
         b.client = type("C", (), {"send_controller": lambda _self, a: b.sent.append(a)})()
         return b
 
+    @staticmethod
+    def _skip(b, action, path):
+        b._skip_thread = None
+        b.on_remote_skip(action, path)
+        if b._skip_thread is not None:
+            b._skip_thread.join(2)
+
     def test_probe_and_open_count_once(self):
         b = self._bridge()
-        b.on_remote_skip("next", "/control/next/3")
-        b.on_remote_skip("next", "/control/next/3")
+        self._skip(b, "next", "/ctl/next/3.wav")
+        self._skip(b, "next", "/ctl/next/3.wav")
         self.assertEqual(b.sent, ["next"])
 
     def test_later_press_on_same_url_counts(self):
         b = self._bridge()
-        b.on_remote_skip("next", "/control/next/3")
+        self._skip(b, "next", "/ctl/next/3.wav")
         b._last_skip_at -= b.SKIP_DEDUP_S + 0.1  # a later press, same generation URL
-        b.on_remote_skip("next", "/control/next/3")
+        self._skip(b, "next", "/ctl/next/3.wav")
         self.assertEqual(b.sent, ["next", "next"])
+
+    def test_kodi_moving_on_by_itself_is_not_a_skip(self):
+        b = self._bridge()
+        self._skip(b, "next", "/ctl/next/2.wav")  # an older stream's sentinel
+        b.pipeline.active = False
+        self._skip(b, "next", "/ctl/next/3.wav")  # our stream ended: Kodi advanced on its own
+        self.assertEqual(b.sent, [])
+
+    def test_press_while_held_paused_counts(self):
+        b = self._bridge()
+        b.pipeline.active, b._holding = False, True
+        self._skip(b, "next", "/ctl/next/3.wav")
+        self.assertEqual(b.sent, ["next"])
+
+    def test_skip_does_not_wait_for_the_server(self):
+        b = self._bridge()
+        release = threading.Event()
+        b.client = type("C", (), {"send_controller": lambda _self, a: release.wait(5)})()
+        start = time.monotonic()
+        b.on_remote_skip("next", "/ctl/next/3.wav")
+        self.assertLess(time.monotonic() - start, 0.5)
+        release.set()
 
 
 if __name__ == "__main__":
